@@ -70,6 +70,209 @@ def drop_rc(version: str) -> tuple[str, str]:
     return format_pep440(major, minor, patch), format_npm(major, minor, patch)
 
 
+def _write_package_lock_version(repo: Path, directory: Path, version: str) -> str | None:
+    lock = directory / "package-lock.json"
+    if not lock.is_file():
+        return None
+    text = lock.read_text()
+    updated = _align_package_lock_text(text, version)
+    if updated == text:
+        return None
+    lock.write_text(updated)
+    return str(lock.relative_to(repo))
+
+
+def _align_package_lock_text(text: str, version: str) -> str:
+    """Point the lockfile's own version at ``version`` without reformatting it."""
+    try:
+        before = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    if not isinstance(before, dict):
+        return text
+    try:
+        spans = _lock_root_version_spans(text)
+    except ValueError:
+        return text
+    escaped = json.dumps(version)[1:-1]
+    stale = [span for span in spans if text[span[0] : span[1]] != escaped]
+    if not stale:
+        return text
+    updated = text
+    for start, end in sorted(stale, reverse=True):
+        updated = updated[:start] + escaped + updated[end:]
+    try:
+        after = json.loads(updated)
+    except json.JSONDecodeError:
+        return text
+    if not isinstance(after, dict) or not _lock_root_version_applied(before, after, version):
+        return text
+    return updated
+
+
+def _lock_root_version_applied(before: dict, after: dict, version: str) -> bool:
+    if isinstance(before.get("version"), str) and after.get("version") != version:
+        return False
+    before_root = _packages_root(before)
+    after_root = _packages_root(after)
+    if isinstance(before_root, dict) and isinstance(before_root.get("version"), str):
+        if not isinstance(after_root, dict) or after_root.get("version") != version:
+            return False
+    return _without_lock_root_version(before) == _without_lock_root_version(after)
+
+
+def _packages_root(tree: dict) -> dict | None:
+    packages = tree.get("packages")
+    if isinstance(packages, dict):
+        root = packages.get("")
+        if isinstance(root, dict):
+            return root
+    return None
+
+
+def _without_lock_root_version(tree: dict) -> dict:
+    copy = json.loads(json.dumps(tree))
+    copy.pop("version", None)
+    root = _packages_root(copy)
+    if root is not None:
+        root.pop("version", None)
+    return copy
+
+
+def _lock_root_version_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    root = _skip_ws(text, 0)
+    if root >= len(text) or text[root] != "{":
+        return spans
+    top = _direct_string_span(text, root, "version")
+    if top:
+        spans.append(top)
+    packages = _direct_value_start(text, root, "packages")
+    if packages is None or text[packages] != "{":
+        return spans
+    root_pkg = _direct_value_start(text, packages, "")
+    if root_pkg is None or text[root_pkg] != "{":
+        return spans
+    nested = _direct_string_span(text, root_pkg, "version")
+    if nested:
+        spans.append(nested)
+    return spans
+
+
+def _direct_value_start(text: str, object_start: int, key: str) -> int | None:
+    index = _skip_ws(text, object_start)
+    if index >= len(text) or text[index] != "{":
+        return None
+    index += 1
+    while index < len(text):
+        index = _skip_ws(text, index)
+        if index >= len(text) or text[index] == "}":
+            return None
+        if text[index] != '"':
+            return None
+        prop, index = _parse_json_string(text, index)
+        index = _skip_ws(text, index)
+        if index >= len(text) or text[index] != ":":
+            return None
+        index = _skip_ws(text, index + 1)
+        if prop == key:
+            return index
+        index = _skip_json_value(text, index)
+        index = _skip_ws(text, index)
+        if index < len(text) and text[index] == ",":
+            index += 1
+            continue
+        return None
+    return None
+
+
+def _direct_string_span(text: str, object_start: int, key: str) -> tuple[int, int] | None:
+    start = _direct_value_start(text, object_start, key)
+    if start is None or start >= len(text) or text[start] != '"':
+        return None
+    _value, end = _parse_json_string(text, start)
+    return start + 1, end - 1
+
+
+def _parse_json_string(text: str, index: int) -> tuple[str, int]:
+    if text[index] != '"':
+        raise ValueError("expected string")
+    index += 1
+    chars: list[str] = []
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            return "".join(chars), index + 1
+        if char != "\\":
+            chars.append(char)
+            index += 1
+            continue
+        index += 1
+        if index >= len(text):
+            break
+        escaped = text[index]
+        mapping = {
+            '"': '"',
+            "\\": "\\",
+            "/": "/",
+            "b": "\b",
+            "f": "\f",
+            "n": "\n",
+            "r": "\r",
+            "t": "\t",
+        }
+        if escaped in mapping:
+            chars.append(mapping[escaped])
+            index += 1
+            continue
+        if escaped == "u" and index + 4 < len(text):
+            chars.append(chr(int(text[index + 1 : index + 5], 16)))
+            index += 5
+            continue
+        raise ValueError("bad string escape")
+    raise ValueError("unterminated string")
+
+
+def _skip_json_value(text: str, index: int) -> int:
+    index = _skip_ws(text, index)
+    if index >= len(text):
+        raise ValueError("missing value")
+    char = text[index]
+    if char == '"':
+        _value, index = _parse_json_string(text, index)
+        return index
+    if char == "{":
+        return _skip_json_container(text, index, "{", "}")
+    if char == "[":
+        return _skip_json_container(text, index, "[", "]")
+    while index < len(text) and text[index] not in ",}]":
+        index += 1
+    return index
+
+
+def _skip_json_container(text: str, index: int, open_char: str, close_char: str) -> int:
+    depth = 0
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            _value, index = _parse_json_string(text, index)
+            continue
+        if char == open_char:
+            depth += 1
+        elif char == close_char:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    raise ValueError("unterminated container")
+
+
+def _skip_ws(text: str, index: int) -> int:
+    while index < len(text) and text[index] in " \t\r\n":
+        index += 1
+    return index
+
+
 def _replace_quoted_version(text: str, new: str, key_pattern: str) -> tuple[str, bool]:
     pattern = re.compile(key_pattern)
     match = pattern.search(text)
@@ -218,6 +421,9 @@ def write_version(
     ``platform`` is the stable renglo-ops version this package version targets.
     An rc suffix is dropped, so a train on ``0.1.5rc1`` declares ``0.1.5``.
     The previous file stays in git.
+
+    A sibling ``package-lock.json`` gets the same npm version on the lockfile
+    root and on ``packages[""]``. Dependency versions in the lockfile stay.
     """
     declared = _stable_platform(platform) if platform else ""
     changed: list[str] = []
@@ -254,6 +460,9 @@ def write_version(
                 new = set_package_json_platform(new, declared)
             path.write_text(new)
             changed.append(info["npm_file"])
+            lock_rel = _write_package_lock_version(repo, path.parent, npm)
+            if lock_rel:
+                changed.append(lock_rel)
     if not changed:
         raise GitConvoyError(f"no version file found in {repo}")
     return changed

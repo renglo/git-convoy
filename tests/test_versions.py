@@ -88,6 +88,87 @@ def test_read_python_package_name_under_package(tmp_path: Path) -> None:
     assert read_python_package_name(repo) == "arbitium-lab"
 
 
+LOCKFILE = """{
+  "name": "@renglo/console",
+  "version": "0.0.24",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "@renglo/console",
+      "version": "0.0.24",
+      "dependencies": {
+        "vite": "^6.0.0"
+      }
+    },
+    "node_modules/vite": {
+      "version": "0.0.24"
+    }
+  }
+}
+"""
+
+
+def test_write_version_updates_package_lock_root_only(tmp_path: Path) -> None:
+    from gitconvoy.versions import write_version
+
+    repo = tmp_path / "console"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        '{\n  "name": "@renglo/console",\n  "version": "0.0.24"\n}\n'
+    )
+    (repo / "package-lock.json").write_text(LOCKFILE)
+    changed = write_version(repo, "0.0.25", "0.0.25")
+    assert changed == ["package.json", "package-lock.json"]
+    lock = json.loads((repo / "package-lock.json").read_text())
+    assert lock["version"] == "0.0.25"
+    assert lock["packages"][""]["version"] == "0.0.25"
+    assert lock["packages"]["node_modules/vite"]["version"] == "0.0.24"
+    assert '"lockfileVersion": 3' in (repo / "package-lock.json").read_text()
+
+
+def test_write_version_updates_ui_lockfile(tmp_path: Path) -> None:
+    from gitconvoy.versions import write_version
+
+    repo = tmp_path / "schd"
+    ui = repo / "ui"
+    ui.mkdir(parents=True)
+    (ui / "package.json").write_text('{"name":"@renglo/schd","version":"1.0.0"}\n')
+    (ui / "package-lock.json").write_text(LOCKFILE)
+    (repo / "package-lock.json").write_text(LOCKFILE)
+    changed = write_version(repo, "1.0.1", "1.0.1")
+    assert "ui/package-lock.json" in changed
+    assert "package-lock.json" not in changed
+    ui_lock = json.loads((ui / "package-lock.json").read_text())
+    assert ui_lock["version"] == "1.0.1"
+    assert json.loads((repo / "package-lock.json").read_text())["version"] == "0.0.24"
+
+
+def test_write_version_leaves_a_matching_lockfile_byte_for_byte(tmp_path: Path) -> None:
+    from gitconvoy.versions import write_version
+
+    repo = tmp_path / "console"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"name":"@renglo/console","version":"0.0.25"}\n')
+    locked = LOCKFILE.replace("0.0.24", "0.0.25")
+    (repo / "package-lock.json").write_text(locked)
+    changed = write_version(repo, "0.0.25", "0.0.25")
+    assert "package-lock.json" not in changed
+    assert (repo / "package-lock.json").read_text() == locked
+
+
+def test_write_version_leaves_a_broken_lockfile_untouched(tmp_path: Path) -> None:
+    from gitconvoy.versions import write_version
+
+    repo = tmp_path / "console"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"name":"@renglo/console","version":"0.0.24"}\n')
+    (repo / "package-lock.json").write_text("{ not json\n")
+    changed = write_version(repo, "0.0.25", "0.0.25")
+    assert changed == ["package.json"]
+    assert (repo / "package-lock.json").read_text() == "{ not json\n"
+
+
 def test_write_version_aligns_platform(tmp_path: Path) -> None:
     from gitconvoy.versions import read_version, write_version
 
