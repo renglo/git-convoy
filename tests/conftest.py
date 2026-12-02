@@ -32,6 +32,15 @@ def init_repo(path: Path, *, develop: bool = True) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def _skip_registry_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BOM writes must not call CodeArtifact. One test checks that the hook runs."""
+    monkeypatch.setattr(
+        "gitconvoy.locks.refresh_written_locks",
+        lambda root, version: [],
+    )
+
+
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
     root = tmp_path / "ws"
