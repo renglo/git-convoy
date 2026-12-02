@@ -171,7 +171,7 @@ git convoy --json bom --require-verify --bom ops/<system>-bom    # strict: refus
 git convoy --json bom --no-verify --bom ops/<system>-bom        # Simple heuristic only
 ```
 
-Run after `tag-rc` or `train publish`. Detects workflows by **v* tag push** trigger in `.github/workflows/` (any filename). Skips repos without such a workflow (console today). Default `bom` clears registry pins for failed publishes and falls back to `repos.*.commit`. `--require-verify` refuses to write the BOM when verify fails.
+Run after `tag-rc` or `train publish`. Detects workflows by **v* tag push** trigger in `.github/workflows/` (any filename). Skips repos without such a workflow (console today). Default `bom` clears registry pins for failed publishes and falls back to `repos.*.commit`. `--require-verify` refuses to write the BOM when verify fails. `bom`, `bom --production`, and `hotfix bom` also rewrite `constraints/vX.Y.Z.txt` from the pins just written. The command fails when that lock cannot be resolved, so a pin change cannot be pushed without its lock.
 
 ## Cycles (see README)
 

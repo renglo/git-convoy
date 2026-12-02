@@ -158,6 +158,23 @@ def test_take_drafts_pins_train_and_points(tmp_path: Path) -> None:
     assert "enabled: false" in text
 
 
+def test_take_asks_renglo_to_rewrite_the_dependency_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def refresh(root: Path, version: str) -> list[str]:
+        calls.append(version)
+        assert root == bom_repo
+        return ["wrote constraints/v1.4.1.txt"]
+
+    monkeypatch.setattr("gitconvoy.locks.refresh_written_locks", refresh)
+    bom_repo = _bom_repo(tmp_path)
+    _seed_train_packages(tmp_path)
+    data = adopt_cmd.take(tmp_path, _train(), bom=str(bom_repo))
+    assert calls == ["1.4.1"]
+    assert data["locks"] == ["wrote constraints/v1.4.1.txt"]
+    assert "wrote constraints/v1.4.1.txt" in data["note"]
+
+
 def test_take_pins_rc_in_both_ecosystems(tmp_path: Path) -> None:
     bom_repo = _bom_repo(tmp_path)
     _seed_train_packages(tmp_path)
@@ -587,6 +604,30 @@ packages:
     assert "production:\n    id: \"1\"\n    region: us-east-1\n    enabled: false\n" in text
     assert "staging:\n  platform: 0.1.5rc1\n  bom: 1.4.1\n  console: 1.4.1\n" in text
     assert "release:\n  bom: 1.4.0\n" in text
+
+
+def test_enabling_production_copies_a_blank_account_id(tmp_path: Path) -> None:
+    bom_repo = tmp_path / "acme-bom"
+    bom_repo.mkdir()
+    (bom_repo / "renglo.yaml").write_text(
+        """
+name: acme
+accounts:
+  staging:
+    id: '339713094352'
+    region: us-east-1
+    enabled: true
+  production:
+    id: ''
+    region: us-east-1
+    enabled: false
+""".lstrip(),
+        encoding="utf-8",
+    )
+    adopt_cmd._set_production_enabled(bom_repo, True)
+    text = (bom_repo / "renglo.yaml").read_text()
+    assert "production:\n    id: '339713094352'\n" in text
+    assert "enabled: true" in text
 
 
 def test_promote_cli_flag(tmp_path: Path) -> None:

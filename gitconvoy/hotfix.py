@@ -420,7 +420,7 @@ def bom(
         bom_data = json.loads(dest_path.read_text())
         pins.extend(adopt_cmd._prune_bom_to_catalog(root, dest, bom_data, catalog))
     pointed_out = adopt_cmd.point(workspace, dest, bom=bom, production=False, hotfix=True)
-    return {
+    payload = {
         "ok": True,
         "hotfix": hotfix.name,
         "version": adopt_cmd._v(dest),
@@ -430,6 +430,7 @@ def bom(
         "point": pointed_out,
         "note": pointed_out["note"],
     }
+    return adopt_cmd._attach_locks(root, dest, payload)
 
 
 adopt = bom  # backward-compatible alias; prefer hotfix bom

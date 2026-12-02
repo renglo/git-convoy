@@ -484,6 +484,22 @@ def take(
     }
     if verify_summary is not None:
         payload["verify"] = verify_summary
+    return _attach_locks(root, dest, payload)
+
+
+def _lock_note(notes: list[str]) -> str:
+    if not notes:
+        return ""
+    return " " + " ".join(notes)
+
+
+def _attach_locks(root: Path, version: str, payload: dict) -> dict:
+    from gitconvoy.locks import refresh_written_locks
+
+    notes = refresh_written_locks(root, version)
+    payload["locks"] = notes
+    if notes:
+        payload["note"] = f"{payload.get('note', '').rstrip()} {' '.join(notes)}".strip()
     return payload
 
 
@@ -526,10 +542,12 @@ def promote(
         "take": {"from": taken["from"], "to": taken["to"]},
         "point": pointed,
         "platform_warnings": taken.get("platform_warnings") or [],
+        "locks": taken.get("locks") or [],
         "note": (
             pointed["note"]
             + " CI deploys staging, verifies it, then production; "
             "production is blocked if staging fails."
+            + _lock_note(taken.get("locks") or [])
         ),
     }
     if taken.get("verify") is not None:
@@ -666,15 +684,58 @@ def _set_production_enabled(root: Path, enabled: bool) -> None:
     """Turn production deploys on only for a final-tag promotion."""
     targets = tenant_config_path(root)
     flag = "true" if enabled else "false"
+    text = targets.read_text()
+    if enabled:
+        text = _fill_empty_production_account(text)
     text, n = re.subn(
         r"(?m)^(\s+production:\n(?:[ \t].*\n)*?[ \t]+enabled:\s+)\S+",
         rf"\g<1>{flag}",
-        targets.read_text(),
+        text,
         count=1,
     )
     if n != 1:
         raise GitConvoyError(f"could not update production.enabled in {targets.name}")
     targets.write_text(text)
+
+
+def _account_id(body: str) -> str:
+    match = re.search(r"(?m)^[ \t]+id:\s+(['\"]?)([^'\"\s#]*)\1", body)
+    if not match:
+        return ""
+    return match.group(2).strip()
+
+
+def _fill_empty_production_account(text: str) -> str:
+    """A production promotion in this account needs the staging account id."""
+    blocks = {
+        match.group(2): match
+        for match in re.finditer(
+            r"(?ms)^(  )(staging|production):\n(.*?)(?=^  \S|\Z)",
+            text,
+        )
+    }
+    production = blocks.get("production")
+    staging = blocks.get("staging")
+    if production is None or staging is None or _account_id(production.group(3)):
+        return text
+    staging_line = re.search(
+        r"(?m)^([ \t]+id:\s+)(['\"]?)([^'\"\s#]+)\2",
+        staging.group(3),
+    )
+    if staging_line is None:
+        raise GitConvoyError(
+            "accounts.production.id is empty and accounts.staging.id is missing"
+        )
+    quoted = f"{staging_line.group(2)}{staging_line.group(3)}{staging_line.group(2)}"
+    body, count = re.subn(
+        r"(?m)^([ \t]+id:\s+)(['\"]).*?\2",
+        rf"\1{quoted}",
+        production.group(3),
+        count=1,
+    )
+    if count != 1:
+        raise GitConvoyError("could not set accounts.production.id")
+    return text[: production.start(3)] + body + text[production.end(3) :]
 
 
 def _production_description(train: str) -> str:
