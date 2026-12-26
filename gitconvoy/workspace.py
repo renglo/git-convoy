@@ -6,7 +6,7 @@ from pathlib import Path
 
 from gitconvoy.errors import GitConvoyError
 from gitconvoy import membership
-from gitconvoy.state import STATE_DIRNAME, state_path
+from gitconvoy.state import STATE_DIRNAME, load, state_path
 
 # Directory names that are never clones and are not worth walking.
 SKIP_DIR_NAMES = {
@@ -129,7 +129,7 @@ def _kind_for(rel: str, role: str | None) -> str:
     return "product"
 
 
-def discover_repos(workspace: Path) -> list[Repo]:
+def discover_repos(workspace: Path, *, include_ignored: bool = False) -> list[Repo]:
     """Every git clone under ``workspace``, at any depth.
 
     The workspace directory itself is not a participant. Once a directory has
@@ -137,6 +137,11 @@ def discover_repos(workspace: Path) -> list[Repo]:
     ``SKIP_DIR_NAMES`` (``node_modules``, virtualenvs, build output) are not
     entered. Two clones with the same folder name get ids of their relative
     paths (``gadgets/air``); unique names stay the folder name.
+
+    Clones listed in ``.gitconvoy/state.json`` ``ignore`` are omitted unless
+    ``include_ignored`` is true. An ignore entry matches a repo id, a relative
+    path, or a directory prefix (``modules`` skips every clone under
+    ``modules/``).
     """
     root = workspace.resolve()
     found: list[tuple[Path, str, str | None]] = []
@@ -185,7 +190,39 @@ def discover_repos(workspace: Path) -> list[Repo]:
             walk(child)
 
     walk(workspace)
-    return _repos_with_ids(found)
+    repos = _repos_with_ids(found)
+    if include_ignored:
+        return repos
+    ignored = load(workspace).ignore
+    if not ignored:
+        return repos
+    return [repo for repo in repos if not repo_is_ignored(repo, ignored)]
+
+
+def ignored_repos(workspace: Path) -> list[Repo]:
+    """Discovered clones that ``state.json`` ``ignore`` currently skips."""
+    ignored = load(workspace).ignore
+    if not ignored:
+        return []
+    return [
+        repo
+        for repo in discover_repos(workspace, include_ignored=True)
+        if repo_is_ignored(repo, ignored)
+    ]
+
+
+def repo_is_ignored(repo: Repo, ignore: list[str]) -> bool:
+    """True when ``repo`` matches an ignore id, relative path, or directory prefix."""
+    rel = repo.rel.replace("\\", "/").strip("/")
+    for raw in ignore:
+        entry = str(raw or "").strip().strip("/")
+        if not entry:
+            continue
+        if repo.id == entry or rel == entry:
+            return True
+        if rel.startswith(entry + "/"):
+            return True
+    return False
 
 
 def _repos_with_ids(found: list[tuple[Path, str, str | None]]) -> list[Repo]:

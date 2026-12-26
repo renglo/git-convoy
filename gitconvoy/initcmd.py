@@ -5,7 +5,7 @@ from pathlib import Path
 from gitconvoy import membership
 from gitconvoy.skill_text import SKILL_MARKDOWN
 from gitconvoy.state import State, save
-from gitconvoy.workspace import discover_repos, ensure_gitignore
+from gitconvoy.workspace import discover_repos, ensure_gitignore, ignored_repos
 
 
 def init(workspace: Path, state: State) -> dict:
@@ -25,6 +25,7 @@ def init(workspace: Path, state: State) -> dict:
             pass
     repos = discover_repos(workspace)
     membership_info = membership.refresh_membership(workspace, repos)
+    ignored = ignored_repos(workspace)
     return {
         "ok": True,
         "workspace": str(workspace),
@@ -36,4 +37,5 @@ def init(workspace: Path, state: State) -> dict:
         "bom": membership_info["bom"],
         "repo_count": len(repos),
         "repos": [{"id": repo.id, "path": repo.rel, "kind": repo.kind} for repo in repos],
+        "ignored": [repo.id for repo in ignored],
     }

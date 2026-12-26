@@ -151,6 +151,7 @@ class State:
     hotfixes: dict[str, Hotfix] = field(default_factory=dict)
     ops_sheets: dict[str, Ops] = field(default_factory=dict)
     ops_trains: dict[str, Train] = field(default_factory=dict)
+    ignore: list[str] = field(default_factory=list)
 
     def require_feature(self, name: str | None = None) -> Feature:
         key = name or self.current_feature
@@ -297,6 +298,7 @@ def _to_dict(state: State) -> dict[str, Any]:
             }
             for name, train in state.ops_trains.items()
         },
+        "ignore": list(state.ignore),
     }
 
 
@@ -399,4 +401,22 @@ def _from_dict(raw: dict[str, Any]) -> State:
         hotfixes=hotfixes,
         ops_sheets=ops_sheets,
         ops_trains=ops_trains,
+        ignore=_ignore_list(raw.get("ignore")),
     )
+
+
+def _ignore_list(raw: object) -> list[str]:
+    """Normalize ``ignore`` from state.json. Missing or invalid → empty."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise GitConvoyError("state.json: ignore must be a list of repo ids or paths")
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        text = str(item or "").strip().strip("/")
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        out.append(text)
+    return out

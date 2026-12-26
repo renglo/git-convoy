@@ -8,8 +8,11 @@ import pytest
 from gitconvoy import gitutil
 from gitconvoy import membership
 from gitconvoy.errors import GitConvoyError
+from gitconvoy.state import State, load, save
+from gitconvoy.status import status
 from gitconvoy.workspace import (
     bom_repos,
+    ignored_repos,
     ops_repos,
     discover_repos,
     feature_repos,
@@ -217,6 +220,70 @@ def test_discover_duplicate_folder_names_use_relative_ids(workspace: Path) -> No
     ids = {repo.id for repo in discover_repos(workspace)}
     assert ids >= {"gadgets/air", "labs/air"}
     assert "air" not in ids
+
+
+def test_discover_skips_ignored_ids_and_paths(workspace: Path) -> None:
+    init_repo(workspace / "nrfxlib")
+    init_repo(workspace / "test" / "cmock")
+    init_repo(workspace / "mesh")
+    save(workspace, State(ignore=["nrfxlib", "test/cmock"]))
+
+    ids = {repo.id for repo in discover_repos(workspace)}
+    assert "nrfxlib" not in ids
+    assert "cmock" not in ids
+    assert "mesh" in ids
+    assert {repo.id for repo in ignored_repos(workspace)} == {"nrfxlib", "cmock"}
+    assert "nrfxlib" not in {repo.id for repo in product_repos(workspace)}
+    assert "cmock" not in {repo.id for repo in product_repos(workspace)}
+
+
+def test_discover_skips_ignored_directory_prefix(workspace: Path) -> None:
+    init_repo(workspace / "modules" / "lib" / "picolibc")
+    init_repo(workspace / "modules" / "hal" / "nordic")
+    init_repo(workspace / "mesh")
+    save(workspace, State(ignore=["modules"]))
+
+    ids = {repo.id for repo in discover_repos(workspace)}
+    assert "picolibc" not in ids
+    assert "nordic" not in ids
+    assert "mesh" in ids
+    assert {repo.rel for repo in ignored_repos(workspace)} == {
+        "modules/lib/picolibc",
+        "modules/hal/nordic",
+    }
+
+
+def test_ignore_survives_state_save(workspace: Path) -> None:
+    save(workspace, State(ignore=["nrfxlib", "cmock"]))
+    loaded = load(workspace)
+    loaded.current_feature = "workspace-setup"
+    save(workspace, loaded)
+    assert load(workspace).ignore == ["nrfxlib", "cmock"]
+
+
+def test_init_preserves_ignore_list(workspace: Path) -> None:
+    from gitconvoy.initcmd import init
+
+    init_repo(workspace / "nrfxlib")
+    save(workspace, State(ignore=["nrfxlib"]))
+    data = init(workspace, load(workspace))
+    assert load(workspace).ignore == ["nrfxlib"]
+    assert data["ignored"] == ["nrfxlib"]
+    assert "nrfxlib" not in {row["id"] for row in data["repos"]}
+
+
+def test_status_omits_ignored_dirty_repos(workspace: Path) -> None:
+    vendor = init_repo(workspace / "nrfxlib")
+    (vendor / "README.md").write_text("dirty vendor\n")
+    mesh = init_repo(workspace / "mesh")
+    (mesh / "README.md").write_text("dirty product\n")
+    save(workspace, State(ignore=["nrfxlib"]))
+
+    data = status(workspace, load(workspace))
+    assert "nrfxlib" not in data["dirty"]
+    assert "mesh" in data["dirty"]
+    assert data["ignored"] == ["nrfxlib"]
+    assert "nrfxlib" not in {row["id"] for row in data["repos"]}
 
 
 def test_discover_ignores_the_workspace_directory_itself(workspace: Path) -> None:

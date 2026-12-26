@@ -5,7 +5,7 @@ from pathlib import Path
 from gitconvoy import gitutil
 from gitconvoy import hotfix as hotfix_cmd
 from gitconvoy.state import State
-from gitconvoy.workspace import discover_repos
+from gitconvoy.workspace import discover_repos, ignored_repos
 
 
 def status(workspace: Path, state: State) -> dict:
@@ -81,5 +81,6 @@ def status(workspace: Path, state: State) -> dict:
         "train": train,
         "ops": ops,
         "dirty": dirty,
+        "ignored": [repo.id for repo in ignored_repos(workspace)],
         "repos": repos,
     }

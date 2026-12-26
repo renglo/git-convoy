@@ -142,6 +142,14 @@ That command:
 - Adds `.gitconvoy/` to the workspace `.gitignore`
 - Writes `.cursor/skills/gitconvoy/SKILL.md` so Cursor agents know to call `git convoy`
 
+Vendor or SDK clones that you do not own (and cannot mark with `gitconvoy.toml`) can be listed in local `.gitconvoy/state.json` under `ignore`. Discovery, `status`, `sync`, and adopt skip those clones, so a dirty vendor tree does not show up as workspace dirt. Entries match a repo id (`nrfxlib`), a relative path (`test/cmock`), or a directory prefix (`modules` skips every clone under `modules/`). `git convoy init` keeps an existing `ignore` list.
+
+Add the field to the existing state file (keep the feature, train, and ops keys already there):
+
+```json
+"ignore": ["nrfxlib", "cmock", "modules"]
+```
+
 ```bash
 git convoy status
 git convoy --json status

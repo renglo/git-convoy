@@ -47,7 +47,7 @@ git convoy --json feature commit
 - "Which ops sheet am I on?" → `git convoy --json status` / `git convoy --json ops show`
 - "Which hotfix am I on?" → `git convoy --json status` / `git convoy --json hotfix show`
 
-Do not guess membership by scanning dirty directories. The state file is `.gitconvoy/state.json` (gitignored). Ops/product membership is `.gitconvoy/ops.toml` (written by `git convoy init` from each repo’s `gitconvoy.toml` `role`). BOM membership is `packages:` in the BOM repo `deploy_targets.yml` when present.
+Do not guess membership by scanning dirty directories. The state file is `.gitconvoy/state.json` (gitignored). Ops/product membership is `.gitconvoy/ops.toml` (written by `git convoy init` from each repo’s `gitconvoy.toml` `role`). BOM membership is `packages:` in the BOM repo `deploy_targets.yml` when present. Clones you do not own can be listed in `.gitconvoy/state.json` under `ignore` (repo id, relative path, or directory prefix such as `modules`). Discovery, status, sync, and adopt skip those clones; they do not need a `gitconvoy.toml`.
 
 ## Start of a work session
 

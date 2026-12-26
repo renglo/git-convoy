@@ -1053,6 +1053,9 @@ def _init_text(data: dict) -> str:
         bom = ", ".join(data.get("bom") or []) or "(none)"
         lines.append(f"ops:       {ops_ids}")
         lines.append(f"bom:       {bom}")
+    ignored = data.get("ignored") or []
+    if ignored:
+        lines.append("ignored:   " + ", ".join(ignored))
     for repo in data["repos"]:
         lines.append(f"  {repo['kind']:10} {repo['id']:20} {repo['path']}")
     return "\n".join(lines)
@@ -1110,6 +1113,8 @@ def _status_text(data: dict) -> str:
         lines.append("hotfix:    (none)")
     if data["dirty"]:
         lines.append("dirty:     " + ", ".join(data["dirty"]))
+    if data.get("ignored"):
+        lines.append("ignored:   " + ", ".join(data["ignored"]))
     return "\n".join(lines)
 
 
